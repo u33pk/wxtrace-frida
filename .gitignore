@@ -12,6 +12,12 @@ Thumbs.db
 .vscode/
 .idea/
 
+# frida-gum devkit (large, download separately)
+lib/*
+!lib/.gitkeep
+
 # Build output
 dist/
 build/
+*.trace
+*.so

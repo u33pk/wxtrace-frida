@@ -1,35 +1,53 @@
 #!/bin/bash
-# Build script for wxtrace-frida (placeholder)
-# Usage: ./build.sh [setup|build|test|clean]
+# 构建 wxtrace-frida agent
+# 输出：build/agent.so
 
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MODE="${1:-build}"
+BUILD_DIR="$SCRIPT_DIR/build"
+AGENT_DIR="$SCRIPT_DIR/agent"
+LIB_DIR="$SCRIPT_DIR/lib"
 
-cd "$SCRIPT_DIR"
+NDK_HOME="${NDK_HOME:-/home/orz/Soft/Sdk/ndk/29.0.14206865}"
+if [ -n "$ANDROID_NDK_HOME" ]; then
+    NDK_HOME="$ANDROID_NDK_HOME"
+fi
 
-case "$MODE" in
-    setup)
-        echo "[*] Installing dependencies..."
-        echo "    (Placeholder: npm install / pip install when agent/CLI are added)"
-        ;;
-    build)
-        echo "[*] Building wxtrace-frida..."
-        echo "    (Placeholder: no source files yet)"
-        echo "[+] Nothing to build"
-        ;;
-    test)
-        echo "[*] Running tests..."
-        echo "    (Placeholder: no tests yet)"
-        echo "[+] No tests to run"
-        ;;
-    clean)
-        echo "[*] Cleaning..."
-        echo "[+] Nothing to clean"
-        ;;
-    *)
-        echo "Usage: $0 [setup|build|test|clean]"
-        exit 1
-        ;;
-esac
+CC="${CC:-$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang}"
+STRIP="${STRIP:-$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip}"
+
+if [ ! -x "$CC" ]; then
+    echo "[-] 找不到 NDK clang: $CC" >&2
+    echo "    请设置 NDK_HOME 或 ANDROID_NDK_HOME" >&2
+    exit 1
+fi
+
+mkdir -p "$BUILD_DIR"
+
+echo "[*] 编译 agent.so ..."
+"$CC" -DANDROID \
+    -fPIC -shared \
+    -ffunction-sections -fdata-sections \
+    -fvisibility=hidden \
+    -I"$AGENT_DIR" -I"$LIB_DIR" \
+    "$AGENT_DIR/trace_agent.c" \
+    -o "$BUILD_DIR/agent.so" \
+    -L"$LIB_DIR" -lfrida-gum \
+    -llog -ldl -lm -pthread
+
+echo "[*] 编译 self-test runner ..."
+"$CC" -DANDROID \
+    -ffunction-sections -fdata-sections \
+    -I"$AGENT_DIR" \
+    "$AGENT_DIR/test_runner.c" \
+    -o "$BUILD_DIR/test_runner" \
+    "$BUILD_DIR/agent.so" \
+    -llog -ldl -lm -pthread
+
+echo "[*] strip ..."
+"$STRIP" --strip-unneeded "$BUILD_DIR/agent.so" || true
+"$STRIP" --strip-unneeded "$BUILD_DIR/test_runner" || true
+
+echo "[+] 输出:"
+ls -lh "$BUILD_DIR/agent.so" "$BUILD_DIR/test_runner"
