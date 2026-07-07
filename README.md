@@ -10,12 +10,12 @@
 
 ## 当前状态
 
-第一阶段原型已完成：
 - `agent.so`：使用 `GumStalker` 在每个 basic block 入口插入 callout，捕获完整 `GumCpuContext`，写入 `trace_bb_enter` 记录
 - `test_runner`：自测试程序，链接 `agent.so` 验证格式
-- `cli/wxtrace_frida.py`：控制脚本，支持 `self-test` 模式
+- `cli/wxtrace_frida.py`：控制脚本，支持 `self-test` 和 `inject` 模式
+- `cli/loader.c`：ptrace 远程 dlopen 注入器，静态编译为 Android ARM64 可执行文件
 
-`inject` 模式（ptrace 远程 dlopen）待实现。
+`inject` 模式已实现（未在真机最终验证，当前环境无 adb 设备）。
 
 ## 目录
 
@@ -26,6 +26,7 @@ wxtrace-frida/
 │   ├── test_runner.c      # 自测程序
 │   └── wxtrace_format.h   # 288B trace 格式定义
 ├── cli/
+│   ├── loader.c           # ptrace 远程注入器（C）
 │   └── wxtrace_frida.py   # Python CLI
 ├── lib/                   # 放 frida-gum-devkit（不提交到 git）
 ├── build.sh
@@ -80,12 +81,33 @@ for i in range(len(p)//slot):
     print(i, typ, hex(pc), ts)
 ```
 
+## 注入到运行中的进程
+
+```bash
+python3 cli/wxtrace_frida.py inject --pid 12345 --out target.trace
+```
+
+流程：
+1. push `build/loader` 和 `build/agent.so` 到 `/data/local/tmp`
+2. `loader <pid> /data/local/tmp/agent.so trace_agent_init` 通过 ptrace attach 目标进程
+3. 在目标进程内远程执行 `mmap` 分配 RWX 内存，写入 dlopen/dlsym shellcode
+4. shellcode 调用 `dlopen(agent.so)` → `dlsym(trace_agent_init)` → 调用初始化函数
+5. agent 初始化后 `GumStalker` 开始 trace 当前线程
+6. loader 检测到 `brk #0` 后 detach
+7. CLI 等待片刻后 pull `/data/local/tmp/wxtrace_<pid>.trace`
+
+要求：
+- 设备已 root，且 `adb shell` 能以 root 执行（或先 `adb root`）
+- 目标进程可被 ptrace attach
+
 ## 已知限制
 
-- 目前只能 trace 当前线程（`follow_me`）。远程线程注入待实现。
+- 目前 agent 只能 trace 当前线程（`follow_me`）。被注入后若目标线程后续被调度到其他线程，trace 只覆盖原线程。
 - `pstate` 字段只填了 `nzcv`，不是完整 PSTATE。
 - agent.so 较大（11MB），后续可进一步裁剪 / strip。
 - 直接在目标进程内写文件，对应用可见。
+- loader 依赖 linker64 的 `__dl_dlopen`/`__dl_dlsym`，会 fallback 到 `dlopen`/`dlsym`。
+- 未在真机最终验证注入流程（当前环境无 adb 设备）。
 
 ## License
 

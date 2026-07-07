@@ -1,12 +1,13 @@
 #!/bin/bash
-# 构建 wxtrace-frida agent
-# 输出：build/agent.so
+# 构建 wxtrace-frida
+# 输出：build/agent.so, build/loader, build/test_runner
 
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$SCRIPT_DIR/build"
 AGENT_DIR="$SCRIPT_DIR/agent"
+CLI_DIR="$SCRIPT_DIR/cli"
 LIB_DIR="$SCRIPT_DIR/lib"
 
 NDK_HOME="${NDK_HOME:-/home/orz/Soft/Sdk/ndk/29.0.14206865}"
@@ -45,9 +46,19 @@ echo "[*] 编译 self-test runner ..."
     "$BUILD_DIR/agent.so" \
     -llog -ldl -lm -pthread
 
+echo "[*] 编译 ptrace loader ..."
+"$CC" -DANDROID \
+    -ffunction-sections -fdata-sections \
+    -fvisibility=hidden \
+    -I"$AGENT_DIR" \
+    "$CLI_DIR/loader.c" \
+    -o "$BUILD_DIR/loader" \
+    -llog -ldl -lm -pthread
+
 echo "[*] strip ..."
 "$STRIP" --strip-unneeded "$BUILD_DIR/agent.so" || true
 "$STRIP" --strip-unneeded "$BUILD_DIR/test_runner" || true
+"$STRIP" --strip-unneeded "$BUILD_DIR/loader" || true
 
 echo "[+] 输出:"
-ls -lh "$BUILD_DIR/agent.so" "$BUILD_DIR/test_runner"
+ls -lh "$BUILD_DIR/agent.so" "$BUILD_DIR/test_runner" "$BUILD_DIR/loader"

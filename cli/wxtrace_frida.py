@@ -114,10 +114,38 @@ def self_test(args):
 
 
 def inject(args):
-    print("[*] inject mode is not fully implemented yet.")
-    print("    Planned: ptrace attach to PID, inject dlopen shellcode,")
-    print("    call trace_agent_init(), wait, then pull trace file.")
-    return 0
+    if not (BUILD_DIR / "loader").exists() or not (BUILD_DIR / "agent.so").exists():
+        print("[-] loader or agent.so not found. Run ./build.sh first.", file=sys.stderr)
+        return 1
+
+    run(adb_cmd(["push", str(BUILD_DIR / "loader"), f"{REMOTE_DIR}/"], args.device))
+    run(adb_cmd(["push", str(BUILD_DIR / "agent.so"), f"{REMOTE_DIR}/"], args.device))
+    run(adb_cmd(["shell", f"chmod 755 {REMOTE_DIR}/loader {REMOTE_DIR}/agent.so"], args.device))
+
+    remote_so = f"{REMOTE_DIR}/agent.so"
+    loader_cmd = f"{REMOTE_DIR}/loader {args.pid} {remote_so} trace_agent_init"
+
+    print(f"[*] Injecting agent into pid {args.pid}...")
+    result = run(adb_cmd(["shell", loader_cmd], args.device), check=False, capture=True)
+    if result.returncode != 0:
+        print(f"[-] loader failed:\n{result.stderr}", file=sys.stderr)
+        return 1
+    print(result.stdout)
+
+    # Give the agent a moment to set up stalking.
+    print("[*] Waiting for agent to initialize...")
+    time.sleep(1.5)
+
+    out_path = Path(args.out) if args.out else Path(f"wxtrace_{args.pid}.trace")
+    pull_trace(args.pid, out_path, args.device)
+
+    if out_path.exists():
+        size = out_path.stat().st_size
+        print(f"[+] Trace pulled: {out_path} ({size} bytes, {size // 288} slots)")
+        return 0
+    else:
+        print("[-] Failed to pull trace file", file=sys.stderr)
+        return 1
 
 
 def main():
